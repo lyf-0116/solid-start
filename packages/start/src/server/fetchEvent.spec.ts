@@ -74,6 +74,18 @@ describe("fetchEvent", () => {
 
       expect(firstCall).toBe(secondCall);
     });
+
+    it("should keep FetchEvents of events made from the same request apart", () => {
+      const req = new Request("http://localhost/test");
+      const firstEvent = new h3.H3Event(req);
+      const secondEvent = new h3.H3Event(req);
+      const firstFetchEvent = getFetchEvent(firstEvent);
+      const secondFetchEvent = getFetchEvent(secondEvent);
+
+      expect(firstFetchEvent).not.toBe(secondFetchEvent);
+      expect(firstFetchEvent.nativeEvent).toBe(firstEvent);
+      expect(secondFetchEvent.nativeEvent).toBe(secondEvent);
+    });
   });
 
   describe("mergeResponseHeaders", () => {

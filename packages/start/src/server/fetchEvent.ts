@@ -3,6 +3,7 @@ import { provideRequestEvent } from "solid-js/web/storage";
 import type { FetchEvent } from "./types.ts";
 
 const FETCH_EVENT_CONTEXT = "solidFetchEvent";
+const fetchEvents = new WeakMap<H3Event, FetchEvent>();
 
 export function createFetchEvent(event: H3Event): FetchEvent {
   return {
@@ -15,12 +16,19 @@ export function createFetchEvent(event: H3Event): FetchEvent {
 }
 
 export function getFetchEvent(h3Event: H3Event): FetchEvent {
-  if (!h3Event.context[FETCH_EVENT_CONTEXT]) {
-    const fetchEvent = createFetchEvent(h3Event);
-    h3Event.context[FETCH_EVENT_CONTEXT] = fetchEvent;
-  }
+  const cached = fetchEvents.get(h3Event);
+  if (cached) return cached;
 
-  return h3Event.context[FETCH_EVENT_CONTEXT] as any;
+  // h3 shares an event's context with other events made from the same
+  // `Request`, so a context entry can belong to a different event. Keep it for
+  // the event it was made for; `request()` reusing a request gets its own.
+  const contextEvent = h3Event.context[FETCH_EVENT_CONTEXT] as FetchEvent | undefined;
+  const fetchEvent =
+    contextEvent?.nativeEvent === h3Event ? contextEvent : createFetchEvent(h3Event);
+  fetchEvents.set(h3Event, fetchEvent);
+  h3Event.context[FETCH_EVENT_CONTEXT] = fetchEvent;
+
+  return fetchEvent;
 }
 
 export function mergeResponseHeaders(h3Event: H3Event, headers: Headers) {

@@ -21,6 +21,7 @@ import { sendEarlyHints } from "./early-hints.ts";
 import { getSsrManifest } from "./manifest/ssr-manifest.ts";
 import { matchAPIRoute } from "./api-routes.ts";
 import { handleServerFunction } from "../fns/handler.ts";
+import { getResponseState, type ResponseState } from "./response-state.ts";
 import type { APIEvent, FetchEvent, HandlerOptions, PageEvent, StartHandler } from "./types.ts";
 import { getExpectedRedirectStatus } from "./util.ts";
 import { toWebReadableStream } from "./web-stream.ts";
@@ -71,6 +72,7 @@ export function createBaseHandler(
 
       if (routerLoad) await routerLoad(event);
 
+      const responseState = getResponseState(e);
       const context = await createPageEvent(event);
 
       const resolvedOptions =
@@ -83,10 +85,12 @@ export function createBaseHandler(
           (sharedConfig.context as any).event = context;
           return fn(context);
         }, resolvedOptions);
+        responseState.complete = true;
         context.complete = true;
 
         if (context.response && context.response.headers.get("Location")) {
           const status = getExpectedRedirectStatus(context.response);
+          responseState.redirectSent = true;
           return redirect(context.response.headers.get("Location")!, status);
         }
 
@@ -98,17 +102,21 @@ export function createBaseHandler(
       if (resolvedOptions.onCompleteAll) {
         const og = resolvedOptions.onCompleteAll;
         resolvedOptions.onCompleteAll = options => {
-          handleStreamCompleteRedirect(context)(options);
+          responseState.complete = true;
+          context.complete = true;
           og(options);
+          handleStreamCompleteRedirect(context, responseState)(options);
         };
-      } else resolvedOptions.onCompleteAll = handleStreamCompleteRedirect(context);
+      } else resolvedOptions.onCompleteAll = handleStreamCompleteRedirect(context, responseState);
       if (resolvedOptions.onCompleteShell) {
         const og = resolvedOptions.onCompleteShell;
         resolvedOptions.onCompleteShell = options => {
-          handleShellCompleteRedirect(context, e)();
+          responseState.shellFlushed = true;
           og(options);
+          handleShellCompleteRedirect(context, e, responseState)();
         };
-      } else resolvedOptions.onCompleteShell = handleShellCompleteRedirect(context, e);
+      } else
+        resolvedOptions.onCompleteShell = handleShellCompleteRedirect(context, e, responseState);
 
       const _stream = renderToStream(() => {
         (sharedConfig.context as any).event = context;
@@ -118,10 +126,19 @@ export function createBaseHandler(
 
       if (context.response && context.response.headers.get("Location")) {
         const status = getExpectedRedirectStatus(context.response);
+        responseState.redirectSent = true;
         return redirect(context.response.headers.get("Location")!, status);
       }
 
-      if (mode === "async") return await stream;
+      if (mode === "async") {
+        const html = await stream;
+        if (context.response && context.response.headers.get("Location")) {
+          const status = getExpectedRedirectStatus(context.response);
+          responseState.redirectSent = true;
+          return redirect(context.response.headers.get("Location")!, status);
+        }
+        return html;
+      }
 
       // h3 expects a standard web ReadableStream across runtimes. The adapter
       // also tolerates cancellation while Solid finishes outstanding work.
@@ -306,21 +323,32 @@ function initFromFlash(ctx: FetchEvent) {
   }
 }
 
-function handleShellCompleteRedirect(context: PageEvent, e: H3Event) {
+function handleShellCompleteRedirect(context: PageEvent, e: H3Event, state: ResponseState) {
   return () => {
+    state.shellFlushed = true;
     if (context.response && context.response.headers.get("Location")) {
-      const status = getExpectedRedirectStatus(context.response);
-      e.res.status = status;
-      e.res.headers.set("Location", context.response.headers.get("Location")!);
+      if (!state.redirectSent && !state.headersSent) {
+        const status = getExpectedRedirectStatus(context.response);
+        e.res.status = status;
+        e.res.headers.set("Location", context.response.headers.get("Location")!);
+        state.redirectSent = true;
+      }
     }
+    state.headersSent = true;
   };
 }
 
-function handleStreamCompleteRedirect(context: PageEvent) {
+function handleStreamCompleteRedirect(context: PageEvent, state: ResponseState) {
   return ({ write }: { write: (html: string) => void }) => {
+    state.complete = true;
     context.complete = true;
     const to = context.response && context.response.headers.get("Location");
-    if (!to) return;
+    if (!to || state.redirectSent) return;
+    // Without a flushed shell the handler can still answer with a real
+    // redirect once the stream (async mode) has finished. Only a flushed shell
+    // makes a client-side redirect the only option left.
+    if (!state.shellFlushed && !state.headersSent) return;
+    state.redirectSent = true;
     // The shell has already flushed, so the redirect has to happen client side.
     // Carry the nonce so a strict `script-src` CSP doesn't block it.
     const nonce = context.nonce ? ` nonce="${escapeAttribute(context.nonce)}"` : "";

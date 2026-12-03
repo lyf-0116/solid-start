@@ -6,6 +6,7 @@ const writeEarlyHints = vi.fn();
 vi.mock("h3", () => ({ writeEarlyHints }));
 
 const { sendEarlyHints, toLinkValues } = await import("./early-hints.ts");
+const { getResponseState } = await import("./response-state.ts");
 
 const assets: Asset[] = [
   { tag: "link", attrs: { href: "/_build/assets/entry-client.css", rel: "stylesheet" } },
@@ -67,6 +68,28 @@ describe("sendEarlyHints", () => {
   it("does nothing once the response headers are sent", () => {
     sendEarlyHints(createEvent(true), assets);
     expect(writeEarlyHints).not.toHaveBeenCalled();
+  });
+
+  it("does nothing once the shell has flushed", () => {
+    const event = createEvent();
+    getResponseState(event).shellFlushed = true;
+    sendEarlyHints(event, assets);
+    expect(writeEarlyHints).not.toHaveBeenCalled();
+  });
+
+  it("sends hints only once for the same response", () => {
+    const event = createEvent();
+    sendEarlyHints(event, assets);
+    sendEarlyHints(event, assets);
+
+    expect(writeEarlyHints).toHaveBeenCalledOnce();
+  });
+
+  it("does not share hint state between responses", () => {
+    sendEarlyHints(createEvent(), assets);
+    sendEarlyHints(createEvent(), assets);
+
+    expect(writeEarlyHints).toHaveBeenCalledTimes(2);
   });
 
   it("does nothing when there is nothing to hint", () => {

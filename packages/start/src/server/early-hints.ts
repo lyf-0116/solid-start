@@ -1,5 +1,6 @@
 import { writeEarlyHints } from "h3";
 import type { Asset } from "./assets/render.tsx";
+import { getResponseState } from "./response-state.ts";
 import type { FetchEvent } from "./types.ts";
 
 /**
@@ -33,8 +34,10 @@ export function toLinkValues(assets: Asset[]): string[] {
  */
 export function sendEarlyHints(event: FetchEvent, assets: Asset[]): void {
   if (!import.meta.env.PROD || !import.meta.env.START_EARLY_HINTS) return;
-  if (event.nativeEvent.runtime?.node?.res?.headersSent) return;
+  const state = getResponseState(event);
+  if (state.headersSent || state.shellFlushed || state.earlyHintsSent) return;
   const links = toLinkValues(assets);
   if (links.length === 0) return;
+  state.earlyHintsSent = true;
   void writeEarlyHints(event.nativeEvent, { link: links });
 }
