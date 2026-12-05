@@ -17,9 +17,20 @@ export function seedInitialData(): (() => void) | undefined {
 
   const { has, load } = sharedConfig;
   sharedConfig.has = key => key in records;
-  sharedConfig.load = key => records[key];
+  sharedConfig.load = key => {
+    const value = records[key];
+    // Hydration data is one-shot: the router caches each value itself, so a
+    // key that stays behind would be handed out again later with the same key
+    // (e.g. on back/forward), showing the previous page's record.
+    delete records[key];
+    return value;
+  };
   return () => {
     sharedConfig.has = has;
     sharedConfig.load = load;
+    // Anything the first render never read must not survive either: a bfcache
+    // restore (or any later first-frame query) would otherwise render stale
+    // streamed data from the previous document.
+    for (const key in records) delete records[key];
   };
 }

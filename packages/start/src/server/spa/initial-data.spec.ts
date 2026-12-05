@@ -84,10 +84,13 @@ describe("ssr: data-only initial data", () => {
     expect((currentEvent as any).router.data).toBeUndefined();
   });
 
-  it("skips queries the router left out", async () => {
+  it("keeps the key of a query that resolved to undefined", async () => {
     queries = { "a[]": () => undefined, "b[]": () => Promise.resolve(2) };
     await loadInitialData(currentEvent);
-    expect(Object.keys(serializeInitialData(currentEvent))).toEqual(["b[]"]);
+    const data = serializeInitialData(currentEvent);
+    expect(Object.keys(data)).toEqual(["a[]", "b[]"]);
+    await expect(data["a[]"]).resolves.toBeUndefined();
+    await expect(data["b[]"]).resolves.toBe(2);
   });
 
   it("sends the body of a json() response and keeps its headers except the body ones", async () => {

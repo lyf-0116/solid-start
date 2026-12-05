@@ -40,7 +40,6 @@ export async function loadInitialData(event: PageEvent): Promise<void> {
 
   const entries: [string, Promise<unknown>][] = [];
   for (const key in data) {
-    if (data[key] === undefined) continue;
     const promise = Promise.resolve(data[key]).then(
       value => handleResponse(event, value),
       async error => {
